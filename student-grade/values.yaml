@@ -1,0 +1,8 @@
+replicaCount: 1
+image: ghcr.io/akshaysaladi10/cnad-grade-lab:latest
+imagePullPolicy: IfNotPresent
+
+service:
+  type: ClusterIP
+  port: 80
+  targetPort: 8080
