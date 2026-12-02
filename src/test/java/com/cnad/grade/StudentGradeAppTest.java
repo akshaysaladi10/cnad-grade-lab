@@ -34,18 +34,18 @@ class StudentGradeAppTest {
     @Test
     void marks49ShouldFail() {
         assertEquals("Fail", StudentGradeApp.evaluateResult(49));
-        assertEquals("Student Grade v1 | Marks 49 | Fail", StudentGradeApp.formatGradeResponse(49));
+        assertEquals("Student Grade v2 | Marks 49 | Fail", StudentGradeApp.formatGradeResponse(49));
     }
 
     @Test
     void marks50ShouldPass() {
         assertEquals("Pass", StudentGradeApp.evaluateResult(50));
-        assertEquals("Student Grade v1 | Marks 50 | Pass", StudentGradeApp.formatGradeResponse(50));
+        assertEquals("Student Grade v2 | Marks 50 | Pass", StudentGradeApp.formatGradeResponse(50));
     }
 
     @Test
-    void marks75ShouldReturnExactV1Response() {
-        assertEquals("Student Grade v1 | Marks 75 | Pass", StudentGradeApp.formatGradeResponse(75));
+    void marks75ShouldReturnExactV2Response() {
+        assertEquals("Student Grade v2 | Marks 75 | Pass", StudentGradeApp.formatGradeResponse(75));
     }
 
     @Test
@@ -56,18 +56,18 @@ class StudentGradeAppTest {
                 HttpRequest.newBuilder(URI.create(baseUrl + "/")).GET().build(),
                 HttpResponse.BodyHandlers.ofString());
         assertEquals(200, defaultResp.statusCode());
-        assertEquals("Student Grade v1 | Marks 75 | Pass", defaultResp.body());
+        assertEquals("Student Grade v2 | Marks 75 | Pass", defaultResp.body());
 
         HttpResponse<String> failResp = client.send(
                 HttpRequest.newBuilder(URI.create(baseUrl + "/?marks=49")).GET().build(),
                 HttpResponse.BodyHandlers.ofString());
         assertEquals(200, failResp.statusCode());
-        assertEquals("Student Grade v1 | Marks 49 | Fail", failResp.body());
+        assertEquals("Student Grade v2 | Marks 49 | Fail", failResp.body());
 
         HttpResponse<String> passResp = client.send(
                 HttpRequest.newBuilder(URI.create(baseUrl + "/?marks=50")).GET().build(),
                 HttpResponse.BodyHandlers.ofString());
         assertEquals(200, passResp.statusCode());
-        assertEquals("Student Grade v1 | Marks 50 | Pass", passResp.body());
+        assertEquals("Student Grade v2 | Marks 50 | Pass", passResp.body());
     }
 }

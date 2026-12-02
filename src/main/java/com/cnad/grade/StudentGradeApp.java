@@ -16,7 +16,7 @@ import java.util.concurrent.Executors;
  */
 public class StudentGradeApp {
 
-    public static final String VERSION = "v1";
+    public static final String VERSION = "v2";
     public static final int PASS_MARK = 50;
     public static final int DEFAULT_MARKS = 75;
     public static final int DEFAULT_PORT = 8080;

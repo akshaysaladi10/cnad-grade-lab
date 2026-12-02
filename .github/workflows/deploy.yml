@@ -9,6 +9,10 @@ permissions:
   contents: read
   packages: write
 
+env:
+  V1_COMMIT_SHA: a814f5a746c6458aafcd846feb9636326615ea50
+  V1_IMAGE: ghcr.io/akshaysaladi10/cnad-grade-lab:a814f5a746c6458aafcd846feb9636326615ea50
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
@@ -31,7 +35,9 @@ jobs:
           REPO_LOWER="$(printf '%s' "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')"
           IMAGE="ghcr.io/${REPO_LOWER}:${{ github.sha }}"
           echo "IMAGE=${IMAGE}" >> "$GITHUB_ENV"
-          echo "Image reference: ${IMAGE}"
+          echo "Recorded v1 commit SHA: ${V1_COMMIT_SHA}"
+          echo "Recorded v1 image reference: ${V1_IMAGE}"
+          echo "New v2 image reference: ${IMAGE}"
 
       - name: Docker image build
         run: |
@@ -59,53 +65,107 @@ jobs:
         with:
           cluster_name: kind
 
-      - name: Load published image into Kind
+      - name: Load v1 and v2 images into Kind
         run: |
-          docker pull "$IMAGE"
+          set -euo pipefail
+          docker pull "$V1_IMAGE"
+          kind load docker-image "$V1_IMAGE" --name kind
           kind load docker-image "$IMAGE" --name kind
+
+      - name: Baseline v1 deployment and verification
+        run: |
+          set -euo pipefail
+          helm lint ./student-grade
+          helm upgrade --install grade-app ./student-grade --set-string image="$V1_IMAGE" --wait
+          kubectl rollout status deployment/grade-app --timeout=120s
+          kubectl wait --for=condition=Ready pod -l app.kubernetes.io/instance=grade-app --timeout=120s
+
+          kubectl port-forward svc/grade-app 18081:80 >/tmp/pf-v1.log 2>&1 &
+          PF_PID=$!
+          trap 'kill "$PF_PID" 2>/dev/null || true; wait "$PF_PID" 2>/dev/null || true' EXIT
+
+          V1_RESPONSE=""
+          for i in $(seq 1 20); do
+            if V1_RESPONSE="$(curl -fsS http://127.0.0.1:18081/ 2>/dev/null)"; then
+              break
+            fi
+            sleep 1
+          done
+
+          echo "v1 baseline HTTP response: ${V1_RESPONSE}"
+          EXPECTED_V1="Student Grade v1 | Marks 75 | Pass"
+          if [ "${V1_RESPONSE}" != "${EXPECTED_V1}" ]; then
+            echo "ERROR: v1 baseline verification failed. Expected '${EXPECTED_V1}', got '${V1_RESPONSE}'"
+            cat /tmp/pf-v1.log || true
+            exit 1
+          fi
 
       - name: Helm deployment
         run: |
-          helm lint ./student-grade
           helm upgrade --install grade-app ./student-grade --set-string image="$IMAGE" --wait
 
       - name: Verification
         run: |
           set -euo pipefail
           kubectl rollout status deployment/grade-app --timeout=120s
+
+          for i in $(seq 1 30); do
+            TERM_COUNT="$(kubectl get pods -l app.kubernetes.io/instance=grade-app -o json | jq '[.items[] | select(.metadata.deletionTimestamp != null)] | length')"
+            if [ "$TERM_COUNT" = "0" ]; then
+              break
+            fi
+            sleep 1
+          done
           kubectl wait --for=condition=Ready pod -l app.kubernetes.io/instance=grade-app --timeout=120s
+
           kubectl get deployments,pods,svc,endpoints -o wide
           helm list
           helm history grade-app
 
           DEPLOY_IMAGE="$(kubectl get deployment grade-app -o jsonpath='{.spec.template.spec.containers[0].image}')"
           POD_IMAGE="$(kubectl get pods -l app.kubernetes.io/instance=grade-app -o json | jq -r '.items[] | select(.metadata.deletionTimestamp == null and (.status.conditions[]? | select(.type=="Ready" and .status=="True"))) | .spec.containers[0].image')"
+          DEPLOY_TAG="${DEPLOY_IMAGE##*:}"
+          POD_TAG="${POD_IMAGE##*:}"
+          EXPECTED_SHA="${{ github.sha }}"
           SVC_PORTS="$(kubectl get svc grade-app -o jsonpath='{.spec.ports[0].port}:{.spec.ports[0].targetPort}')"
 
+          echo "Expected v2 image: ${IMAGE}"
           echo "Deployment image: ${DEPLOY_IMAGE}"
           echo "Ready Pod image: ${POD_IMAGE}"
+          echo "Deployment image tag: ${DEPLOY_TAG}"
+          echo "Ready Pod image tag: ${POD_TAG}"
+          echo "Second commit SHA: ${EXPECTED_SHA}"
           echo "Service ports: ${SVC_PORTS}"
 
           test "${DEPLOY_IMAGE}" = "${IMAGE}"
           test "${POD_IMAGE}" = "${IMAGE}"
+          test "${DEPLOY_TAG}" = "${EXPECTED_SHA}"
+          test "${POD_TAG}" = "${EXPECTED_SHA}"
           test "${SVC_PORTS}" = "80:8080"
 
-          kubectl port-forward svc/grade-app 18080:80 >/tmp/port-forward.log 2>&1 &
+          REV1_STATUS="$(helm history grade-app -o json | jq -r '.[] | select(.revision == 1) | .status | ascii_downcase')"
+          REV2_STATUS="$(helm history grade-app -o json | jq -r '.[] | select(.revision == 2) | .status | ascii_downcase')"
+          echo "Helm revision 1 status: ${REV1_STATUS}"
+          echo "Helm revision 2 status: ${REV2_STATUS}"
+          test "${REV1_STATUS}" = "superseded"
+          test "${REV2_STATUS}" = "deployed"
+
+          kubectl port-forward svc/grade-app 18082:80 >/tmp/pf-v2.log 2>&1 &
           PF_PID=$!
           trap 'kill "$PF_PID" 2>/dev/null || true; wait "$PF_PID" 2>/dev/null || true' EXIT
 
-          RESPONSE=""
+          V2_RESPONSE=""
           for i in $(seq 1 20); do
-            if RESPONSE="$(curl -fsS http://127.0.0.1:18080/ 2>/dev/null)"; then
+            if V2_RESPONSE="$(curl -fsS http://127.0.0.1:18082/ 2>/dev/null)"; then
               break
             fi
             sleep 1
           done
 
-          echo "HTTP response: ${RESPONSE}"
-          EXPECTED="Student Grade v1 | Marks 75 | Pass"
-          if [ "${RESPONSE}" != "${EXPECTED}" ]; then
-            echo "ERROR: Expected '${EXPECTED}' but got '${RESPONSE}'"
-            cat /tmp/port-forward.log || true
+          echo "v2 HTTP response: ${V2_RESPONSE}"
+          EXPECTED_V2="Student Grade v2 | Marks 75 | Pass"
+          if [ "${V2_RESPONSE}" != "${EXPECTED_V2}" ]; then
+            echo "ERROR: Expected '${EXPECTED_V2}' but got '${V2_RESPONSE}'"
+            cat /tmp/pf-v2.log || true
             exit 1
           fi
